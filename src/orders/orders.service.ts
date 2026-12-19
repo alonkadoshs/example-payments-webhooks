@@ -6,6 +6,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Transaction } from '../database/drizzle.js';
 import { cartItems, orderItems, orders, products, type Order, type OrderItem } from '../database/schema.js';
 import type { Payment } from '../payments/payment.js';
+import { UsersRepository } from '../users/users.repository.js';
 
 export type OrderWithItems = Order & { items: Omit<OrderItem, 'orderId'>[] };
 
@@ -16,6 +17,7 @@ export class OrdersService {
   constructor(
     @InjectDrizzle() private readonly db: NodePgDatabase,
     private readonly outbox: Outbox<Transaction>,
+    private readonly userRepository: UsersRepository,
   ) {}
 
   /** Turns the user's cart into an order, or throws without changing anything. */
@@ -48,6 +50,12 @@ export class OrdersService {
       const total = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
       const [order] = await tx.insert(orders).values({ userId, status: 'placed', total }).returning();
       await tx.insert(orderItems).values(items.map((item) => ({ ...item, orderId: order.id })));
+
+      const user = await this.userRepository.findById(order.userId);
+      this.logger.log(
+        `Transaction completed for order ${order.id}, userEmail=${user!.email}, userId=${order.userId}, totalCents=${order.total}`,
+      );
+
       return { ...order, items };
     });
   }
